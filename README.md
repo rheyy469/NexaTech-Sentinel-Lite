@@ -6,7 +6,11 @@ A hands-on Mini Security Operations Center (SOC) and network security engineerin
 
 ## Architecture & Network Topology
 
+### Conceptual Architecture
 ![NexaTech Sentinel (Lite) Architecture Topology](docs/architecture-topology.png)
+
+### Cisco Packet Tracer Logical Topology
+![Cisco Packet Tracer Logical Topology](docs/packet-tracer-topology.png)
 
 ### Network Zones & IP Addressing
 
@@ -62,6 +66,42 @@ flowchart LR
 - **Passive Traffic Inspection (SPAN):** `SW1` mirrors `Fa0/1` (R2 trunk uplink) and `Fa0/2` (DMZ Web-Server) to `Fa0/24` (`Sniffer-PC`) via `monitor session 1` for out-of-band packet inspection without an IP stack.
 - **Centralized Telemetry & Time Sync:** `R1`, `R2`, and `SW1` all synchronize clocks via NTP (`192.168.99.10`), emit millisecond-precision timestamps (`service timestamps log datetime msec`), and forward `informational`-level Syslog events to `192.168.99.10`.
 - **Management Hardening:** Password encryption (`service password-encryption`), SSH-only VTY access (`transport input ssh`), exec timeouts, and legal login banners configured across all network devices.
+
+> **Simulator vs. Production Note:** The reference templates in `configs/*.ios` follow full production Cisco IOS syntax (including the ACL `log` keyword and `logging trap informational`). Inside `packet-tracer/nexatech-sentinel-lite.pkt`, unsupported simulator keywords are adapted to Cisco Packet Tracer's IOS subset while preserving identical enforcement and telemetry behavior.
+
+---
+
+## Lab Verification & Evidence
+
+All 4 security and SOC visibility controls were validated end-to-end inside Cisco Packet Tracer:
+
+| Test Case | Objective | Expected Result | Status |
+| :--- | :--- | :--- | :---: |
+| **Test 1 — DMZ Web Access** | Access `https://172.16.10.10` from `External-PC` | Permitted by `R2` ACL `EXTERNAL_IN` | **PASS** |
+| **Test 2 — Perimeter ACL Blocking** | Probe Internal Staff (`192.168.20.10`), SOC (`192.168.99.10`), and DMZ (`172.16.10.10`) via ICMP | Dropped by `R2` (`10.255.255.2`); ACL deny counters increment | **PASS** |
+| **Test 3 — Centralized Syslog & NTP** | Trigger config events on `R1`, `R2`, and `SW1` | All 3 devices forward logs to `192.168.99.10` with synced NTP timestamps | **PASS** |
+| **Test 4 — Passive SPAN Mirroring** | Send HTTP traffic from `External-PC` to `Web-Server` in Simulation Mode | `SW1` mirrors live traffic to IP-less `Sniffer-PC` on `Fa0/24` | **PASS** |
+
+### Test 1: Public DMZ Web Access (`HTTP/HTTPS`)
+`External-PC` (`203.0.113.10`) reaches `Web-Server` (`172.16.10.10`) over HTTPS through `R1` and `R2`:
+
+![Test 1 - DMZ Web Access](docs/test1-web-access.png)
+
+### Test 2: Unauthorized Traffic Blocked & ACL Match Counters
+ICMP probes from `External-PC` to VLAN 20, VLAN 99, and VLAN 10 are rejected at the perimeter (`10.255.255.2`), and `show access-lists` on `R2` confirms active permit/deny hit counts (`6` HTTPS permits, `99` NTP permits, `12` explicit denies):
+
+![Test 2a - Ping Blocked by R2](docs/test2a-ping-blocked.png)
+![Test 2b - R2 ACL Match Counters](docs/test2b-acl-matches.png)
+
+### Test 3: Centralized Syslog Ingestion & NTP Synchronization
+`Syslog-NTP-Server` (`192.168.99.10`) collects events from `R1` (`10.255.255.1`), `R2` (`192.168.99.1`), and `SW1` (`192.168.99.2`) with NTP-synchronized timestamps (`12.17.2026`):
+
+![Test 3 - Centralized Syslog and NTP](docs/test3-syslog-ntp.png)
+
+### Test 4: Passive SPAN Port Mirroring (`SW1 Fa0/24`)
+Simulation Mode confirms that `SW1` duplicates incoming DMZ traffic to `Sniffer-PC` on `Fa0/24`. The red `X` on `Sniffer-PC` verifies passive, non-responding capture behavior (no IP address assigned):
+
+![Test 4 - SPAN Port Mirroring](docs/test4-span-mirroring.png)
 
 ---
 
@@ -125,29 +165,34 @@ Running the correlator on the included sample logs produces [`incident_report.md
 ```text
 .
 ├── configs/
-│   ├── r1_isp.ios                 # R1 ISP Edge Router config (WAN transit, static routes, NTP/Syslog)
-│   ├── r2_edge_security.ios       # R2 Perimeter Router config (Router-on-a-Stick, EXTERNAL_IN ACL, NTP/Syslog)
-│   └── sw1_distribution.ios       # SW1 Distribution Switch config (VLAN 10/20/99, 802.1Q trunk, SPAN, hardening)
+│   ├── r1_isp.ios                      # R1 ISP Edge Router config (WAN transit, static routes, NTP/Syslog)
+│   ├── r2_edge_security.ios            # R2 Perimeter Router config (Router-on-a-Stick, EXTERNAL_IN ACL, NTP/Syslog)
+│   └── sw1_distribution.ios            # SW1 Distribution Switch config (VLAN 10/20/99, 802.1Q trunk, SPAN, hardening)
 ├── docs/
-│   ├── architecture-topology.png  # Network topology diagram
-│   └── soc-data-flowchart.png     # Placeholder for standalone SOC data flowchart image
+│   ├── architecture-topology.png       # Conceptual 4-zone architecture & data flow diagram
+│   ├── packet-tracer-topology.png      # Cisco Packet Tracer logical topology (Realtime mode)
+│   ├── test1-web-access.png            # Verification: HTTPS access to DMZ Web-Server
+│   ├── test2a-ping-blocked.png         # Verification: Unauthorized ICMP probes blocked at R2
+│   ├── test2b-acl-matches.png          # Verification: R2 Extended ACL hit counters
+│   ├── test3-syslog-ntp.png            # Verification: Centralized Syslog ingestion & NTP sync
+│   └── test4-span-mirroring.png        # Verification: Passive SPAN mirroring to Sniffer-PC
 ├── logs/
-│   ├── sample_cisco_syslog.log    # Sample Cisco IOS ACL Syslog entries
-│   └── sample_ufw.log             # Sample Ubuntu UFW firewall block entries
+│   ├── sample_cisco_syslog.log         # Sample Cisco IOS ACL Syslog entries
+│   └── sample_ufw.log                  # Sample Ubuntu UFW firewall block entries
 ├── packet-tracer/
-│   └── .gitkeep                   # Directory for Cisco Packet Tracer (.pkt) lab file
+│   └── nexatech-sentinel-lite.pkt      # Complete Cisco Packet Tracer lab simulation file
 ├── scripts/
-│   └── soc_log_correlator.py      # Cross-layer SOC log parser, correlator, and report generator
-├── incident_report.md             # Sample generated incident report
-├── PRD.md                         # Project specification and requirements
-└── README.md                      # Project documentation
+│   └── soc_log_correlator.py           # Cross-layer SOC log parser, correlator, and report generator
+├── incident_report.md                  # Sample generated incident report
+├── PRD.md                              # Project specification and requirements
+└── README.md                           # Project documentation
 ```
 
 ---
 
 ## Lab Quick Start
 
-1. **Build the Topology:** Recreate the topology shown in [`docs/architecture-topology.png`](docs/architecture-topology.png) in Cisco Packet Tracer (or equivalent lab environment) and save the `.pkt` file under `packet-tracer/`.
-2. **Apply Device Configurations:** Load [`configs/r1_isp.ios`](configs/r1_isp.ios), [`configs/r2_edge_security.ios`](configs/r2_edge_security.ios), and [`configs/sw1_distribution.ios`](configs/sw1_distribution.ios) onto `R1`, `R2`, and `SW1` respectively.
-3. **Generate & Collect Telemetry:** Trigger HTTP/HTTPS traffic (permitted) and unauthorized scans (denied) from `External-PC` (`203.0.113.10`), then export the collected logs from `Syslog-NTP-Server` (`192.168.99.10`) and Ubuntu UFW (`192.168.99.20`).
-4. **Correlate & Report:** Run `scripts/soc_log_correlator.py` against the exported logs to generate an updated `incident_report.md`.
+1. **Open the Lab:** Launch [`packet-tracer/nexatech-sentinel-lite.pkt`](packet-tracer/nexatech-sentinel-lite.pkt) in Cisco Packet Tracer (or apply [`configs/r1_isp.ios`](configs/r1_isp.ios), [`configs/r2_edge_security.ios`](configs/r2_edge_security.ios), and [`configs/sw1_distribution.ios`](configs/sw1_distribution.ios) to your own Cisco IOS topology).
+2. **Verify Perimeter Controls:** From `External-PC` (`203.0.113.10`), browse to `https://172.16.10.10` (permitted) and run `ping 192.168.20.10` or `ping 192.168.99.10` (blocked by `R2`).
+3. **Inspect Telemetry & SPAN:** Check `Syslog-NTP-Server` (`192.168.99.10`) under **Services > SYSLOG** for centralized logs, and switch to **Simulation Mode** to observe mirrored DMZ packets arriving at `Sniffer-PC` (`Fa0/24`).
+4. **Run Log Correlation:** Execute `scripts/soc_log_correlator.py` against the sample (or exported) logs to generate an updated `incident_report.md`.
